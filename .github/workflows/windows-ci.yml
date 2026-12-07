@@ -1,1 +1,62 @@
 
+name: Windows PC Build
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unpack AimCall-PC.zip if present
+        shell: pwsh
+        run: |
+          if (Test-Path "AimCall-PC.zip") {
+            if (Test-Path "_unpack") { Remove-Item -Recurse -Force "_unpack" }
+            Expand-Archive -Path "AimCall-PC.zip" -DestinationPath "_unpack" -Force
+            if (Test-Path "_unpack/aimcall_pc") {
+              Copy-Item -Path "_unpack/aimcall_pc/*" -Destination "." -Recurse -Force
+            } else {
+              Copy-Item -Path "_unpack/*" -Destination "." -Recurse -Force
+            }
+            Remove-Item -Recurse -Force "_unpack"
+          }
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Publish single-file AimCall.exe
+        shell: pwsh
+        run: |
+          dotnet publish AimCallPC.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+
+      - name: Publish direct EXE download
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "aimcall-pc-build-${{ github.run_number }}"
+          gh release create $tag "publish/AimCall.exe#AimCall.exe" --title "AimCall PC build ${{ github.run_number }}" --notes "Standalone Windows 64-bit AimCall.exe"
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aimcall-pc-win-x64
+          path: publish/AimCall.exe
+          if-no-files-found: error
